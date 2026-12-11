@@ -1,4 +1,4 @@
-"""Emeritus solvency stress tester: Streamlit front end.
+"""solvency stress tester: Streamlit front end.
 
 Run with:  streamlit run app.py
 """
