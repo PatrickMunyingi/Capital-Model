@@ -18,8 +18,27 @@ YEARS = ["2026", "2027", "2028"]
 RED, INK, BLUE, GREEN = "#e5533d", "#101418", "#2b4a6f", "#1f7a5a"
 
 
+CURRENCIES = {  # symbol, default units per US$ (None = use the model's pula rate)
+    "Botswana pula (BWP)": ("P", None),
+    "US dollar (USD)": ("US$", 1.0),
+    "Kenyan shilling (KES)": ("KSh ", 129.0),
+    "South African rand (ZAR)": ("R", 16.5),
+    "Euro (EUR)": ("€", 0.92),
+}
+SYM, RATE, FX = "P", 13.0, 13.0  # reset once the inputs are read
+
+
+def to_cur(x):
+    """Convert P'000 from the model into units of the display currency."""
+    return x * 1000 / FX * RATE
+
+
 def pm(x):
-    return f"{'-' if x < 0 else ''}P{abs(x) / 1000:,.1f}m"
+    v = to_cur(x)
+    sign = "-" if v < 0 else ""
+    if abs(v) < 1e6:
+        return f"{sign}{SYM}{abs(v) / 1e3:,.0f}k"
+    return f"{sign}{SYM}{abs(v) / 1e6:,.1f}m"
 
 
 def pc(x):
@@ -94,7 +113,7 @@ init_state()
 # ------------------------------------------------------------------ header and choices
 st.title("Emeritus solvency stress tester")
 st.caption("Choose a situation and a reinsurance structure. The answers update straight away, using the "
-           "31 Dec 2025 GR1 position and 10,000 simulated years. Amounts in pula (P'000 = thousands).")
+           "31 Dec 2025 GR1 position and 10,000 simulated years. The model works in Botswana pula; pick the currency to show amounts in.")
 
 c1, c2, c3 = st.columns(3)
 c1.selectbox("1. What happens?", list(SCENARIOS) + ["Custom"], key="scenario", on_change=on_scenario)
@@ -102,6 +121,17 @@ c2.selectbox("2. What reinsurance do we buy?", list(STRUCTURES) + ["Custom"], ke
 c3.number_input("3. Add a large loss in 2026 (US$)", min_value=0.0, step=100_000.0, format="%.0f", key="w_L3")
 note = STRUCTURES[st.session_state["structure"]][1] if st.session_state["structure"] in STRUCTURES else "Custom structure."
 c2.caption(note)
+k1, k2 = st.columns([2, 1])
+cur = k1.selectbox("Show amounts in", list(CURRENCIES), key="currency")
+cur_sym, cur_default = CURRENCIES[cur]
+if cur_default is None:
+    k2.number_input("Pula per US$", value=float(st.session_state["w_fx"]), disabled=True,
+                    help="Pula figures come straight from the model. Change the model's exchange rate under Plan and simulation.")
+    cur_rate = None
+else:
+    cur_rate = k2.number_input(f"{cur.split('(')[1][:3]} per US$", min_value=0.0001, value=cur_default,
+                               step=0.01 if cur_default < 5 else 0.5, format="%.4f", key=f"rate_{cur}",
+                               help="Edit to today's rate. Amounts are converted from pula via US dollars.")
 
 # ------------------------------------------------------------------ detailed assumptions
 with st.expander("Change the detailed assumptions"):
@@ -174,6 +204,9 @@ with st.expander("Change the detailed assumptions"):
 
 # ------------------------------------------------------------------ run
 p = params_from_state()
+SYM, FX = cur_sym, p.fx
+RATE = p.fx if cur_rate is None else cur_rate
+UNIT = f"{SYM.strip()}'000"
 y0, det, sim, opts = run(asdict(p))
 st.caption(f"Answering for: {st.session_state['scenario']}, {st.session_state['structure']}"
            + (f", plus a US${p.L3:,.0f} loss" if p.L3 > 0 else "") + f". {sim['n']:,} simulations, seed {p.seed}.")
@@ -263,17 +296,18 @@ else:
     st.write(f"It needs the least extra capital ({pm(best['capital_1in200'])} at 1-in-200). The cheapest on average is "
              f"{cheap['structure']}, {pm(cheap['mean_result'] - best['mean_result'])} a year better but riskier in bad years.")
 od["best"] = od["structure"] == best["structure"]
+od["cap_cur"] = od["capital_1in200"].map(lambda v: to_cur(v) / 1000)
 bars = alt.Chart(od).mark_bar().encode(
     y=alt.Y("structure:N", sort=None, title=None, axis=alt.Axis(labelLimit=260)),
-    x=alt.X("capital_1in200:Q", title="Capital to hold 125% at 1-in-200, P'000"),
+    x=alt.X("cap_cur:Q", title=f"Capital to hold 125% at 1-in-200, {UNIT}"),
     color=alt.condition(alt.datum.best, alt.value(GREEN), alt.value("#8a9bb0")),
-    tooltip=["structure", alt.Tooltip("capital_1in200:Q", format=",.0f"), alt.Tooltip("mean_result:Q", format=",.0f")])
+    tooltip=["structure", alt.Tooltip("cap_cur:Q", format=",.0f", title=f"Capital, {UNIT}")])
 st.altair_chart(bars.properties(height=230))
 
 # ------------------------------------------------------------------ full numbers
 st.divider()
 with st.expander("See the full numbers"):
-    f0 = lambda v: f"{v:,.0f}"
+    f0 = lambda v: f"{to_cur(v) / 1000:,.0f}"
     rows = {
         "PCT (IRC + MER + market risk, IPR3G)": [f0(o["PCT"]) for o in det],
         "Insurance risk capital": [f0(o["IRC"]) for o in det],
@@ -294,7 +328,7 @@ with st.expander("See the full numbers"):
         "VaR 99.5% of IFRS equity": [f0(var(a, 0.005)) for a in sim["eq"]],
         "VaR 99.5% of Botswana PAT": [f0(var(a, 0.005)) for a in sim["PAT"]],
     }
-    st.markdown("**Capital, SCR and VaR by year (P'000)**")
+    st.markdown(f"**Capital, SCR and VaR by year ({UNIT})**")
     st.dataframe(pd.DataFrame(rows, index=YEARS).T)
 
     lines = [("Net earned premium", "NEP"), ("Net claims", "claims"), ("Commission", "com"), ("Expenses", "exp"),
@@ -304,19 +338,21 @@ with st.expander("See the full numbers"):
     start = {"eq": y0["eq"], "NAA": y0["NAA"], "PCT": y0["PCT"], "cover": y0["cover"], "surplus": y0["NAA"] - 1.25 * y0["PCT"]}
     proj = {lab: [(pc if k == "cover" else f0)(start[k]) if k in start else ""] + [(pc if k == "cover" else f0)(o[k]) for o in det]
             for lab, k in lines}
-    st.markdown("**Projection for the chosen case (P'000)**")
+    st.markdown(f"**Projection for the chosen case ({UNIT})**")
     st.dataframe(pd.DataFrame(proj, index=["2025"] + YEARS).T)
 
-    st.markdown("**Reinsurance structures under the same losses, 2026 (P'000)**")
-    show = od.drop(columns="best").rename(columns={
+    st.markdown(f"**Reinsurance structures under the same losses, 2026 ({UNIT})**")
+    show = od.drop(columns=["best", "cap_cur"]).rename(columns={
         "structure": "Structure", "net_retention_usd": "Net retention US$", "xol_premium": "XoL premium",
         "mean_result": "Mean result", "result_1in200": "Result 1-in-200", "cover_1in200": "Cover 1-in-200",
         "capital_1in200": "Capital 1-in-200", "scr": "SCR"})
     for c in show.columns:
         if c == "Cover 1-in-200":
             show[c] = show[c].map(pc)
-        elif c != "Structure":
+        elif c == "Net retention US$":
             show[c] = show[c].map(lambda v: f"{v:,.0f}")
+        elif c != "Structure":
+            show[c] = show[c].map(f0)
     st.dataframe(show, hide_index=True)
     st.caption("Method: company-level replication of the Emeritus workbook. Year 0 reproduces GR1 Statement 8 "
                "(PCT P26,849k, cover 166%) and the base case ties to the Forecast sheet. A rate change does not change "
