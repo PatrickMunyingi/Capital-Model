@@ -111,7 +111,7 @@ def run(pdict):
 init_state()
 
 # ------------------------------------------------------------------ header and choices
-st.title("Emeritus solvency stress tester")
+st.title("Solvency stress tester")
 st.caption("Choose a situation and a reinsurance structure. The answers update straight away, using the "
            "31 Dec 2025 GR1 position and 10,000 simulated years. The model works in Botswana pula; pick the currency to show amounts in.")
 
