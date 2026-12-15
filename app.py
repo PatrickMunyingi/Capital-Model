@@ -15,7 +15,7 @@ from reports import excel_report, pdf_report
 from results import Fmt, build_answers, build_tables, case_summary, describe, pc, table_strings
 from template import make_template, read_template
 
-st.set_page_config(page_title="Emeritus solvency stress tester", layout="centered")
+st.set_page_config(page_title="Solvency stress tester", layout="centered")
 DEF = Params()
 RED, INK = "#e5533d", "#101418"
 PLOTLY_CONFIG = {"displaylogo": False}
